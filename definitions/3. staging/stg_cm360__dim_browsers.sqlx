@@ -1,0 +1,22 @@
+config {
+  type: 'table', 
+  schema: project_config.STAGING_DATASET,
+  description: "Browser platforms dimension table from CM360 match tables",
+  bigquery: {
+    labels: {
+      layer: "staging",
+      table_name: "stg_cm360__dim_browsers",
+      project: `cm360_${project_config.CAMPAIGN_MANAGER_ACCOUNT_ID}`
+    }
+  },
+  tags: ['staging', 'dimension']
+}
+
+select
+  cast(Browser_Platform_ID as int64) as browser_platform_id
+  , Browser_Platform as browser_name
+  , _DATA_DATE as data_date
+from 
+  ${ref(helpers.tableNameOutput('match_table_browsers'))}
+where 
+  _DATA_DATE = _LATEST_DATE

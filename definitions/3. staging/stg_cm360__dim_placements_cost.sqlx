@@ -1,0 +1,27 @@
+config {
+  type: 'table', 
+  schema: project_config.STAGING_DATASET,
+  description: "Placement cost and rate information",
+  bigquery: {
+    labels: {
+      layer: "staging",
+      table_name: "stg_cm360__dim_placement_costs",
+      project: `cm360_${project_config.CAMPAIGN_MANAGER_ACCOUNT_ID}`
+    }
+  },
+  tags: ['staging', 'dimension']
+}
+
+
+select
+  cast(Placement_ID as int64) as placement_id
+  , parse_date('%Y%m%d', Placement_Start_Date) as placement_start_date
+  , parse_date('%Y%m%d', Placement_End_Date) as placement_end_date
+  , Placement_Total_Booked_Units as placement_total_booked_units
+  , Placement_Rate as placement_rate
+  , Placement_Comments as placement_comments
+  , _DATA_DATE as data_date
+from 
+  ${ref(helpers.tableNameOutput('match_table_placement_cost'))}
+where 
+  _DATA_DATE = _LATEST_DATE 

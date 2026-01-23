@@ -1,0 +1,26 @@
+config {
+  type: 'table', 
+  schema: project_config.STAGING_DATASET,
+  description: "Advertiser dimension table (clients)",
+  bigquery: {
+    labels: {
+      layer: "staging",
+      table_name: "stg_cm360__dim_advertisers",
+      project: `cm360_${project_config.CAMPAIGN_MANAGER_ACCOUNT_ID}`
+    }
+  },
+  tags: ['staging', 'dimension']
+}
+
+
+select
+  cast(Advertiser_ID as int64) as advertiser_id
+  , Advertiser as advertiser_name
+  , Advertiser_Group_ID as advertiser_group_id
+  , Advertiser_Group as advertiser_group_name
+  , cast(Floodlight_Configuration as int64) as floodlight_id
+  , _DATA_DATE as data_date
+from 
+  ${ref(helpers.tableNameOutput('match_table_advertisers'))}
+where 
+  _DATA_DATE = _LATEST_DATE 

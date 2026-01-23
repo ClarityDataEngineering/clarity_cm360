@@ -1,0 +1,22 @@
+config {
+  type: 'table', 
+  schema: project_config.STAGING_DATASET,
+  description: "Designated Market Areas (DMA) dimension table from CM360 match tables",
+  bigquery: {
+    labels: {
+      layer: "staging",
+      table_name: "stg_cm360__dim_dmas",
+      project: `cm360_${project_config.CAMPAIGN_MANAGER_ACCOUNT_ID}`
+    }
+  },
+  tags: ['staging', 'dimension']
+}
+
+select
+  cast(Designated_Market_Area_DMA_ID as int64) as dma_id
+  , Designated_Market_Area_DMA as dma_name
+  , _DATA_DATE as data_date
+from 
+  ${ref(helpers.tableNameOutput('match_table_designated_market_areas'))}
+where 
+  _DATA_DATE = _LATEST_DATE

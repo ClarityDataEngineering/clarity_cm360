@@ -1,0 +1,35 @@
+config {
+  type: 'table', 
+  schema: project_config.STAGING_DATASET,
+  description: "Placements dimension table",
+  bigquery: {
+    labels: {
+      layer: "staging",
+      table_name: "stg_cm360__dim_placements",
+      project: `cm360_${project_config.CAMPAIGN_MANAGER_ACCOUNT_ID}`
+    }
+  },
+  tags: ['staging', 'dimension']
+}
+
+
+select
+  cast(Campaign_ID as int64) as campaign_id
+  , cast(Site_ID_DCM as int64) as site_id_dcm
+  , cast(Placement_ID as int64) as placement_id
+  , cast(Activity_ID as int64) as activity_id
+  , Site_Keyname as site_keyname
+  , Content_Category as content_category
+  , Placement_Strategy as placement_strategy 
+  , parse_date('%Y%m%d', Placement_Start_Date) as placement_start_date
+  , parse_date('%Y%m%d', Placement_End_Date) as placement_end_date
+  , Placement_Group_Type as placement_group_type
+  , Package_Roadblock_ID as package_roadblock_id
+  , Placement_Cost_Structure as placement_cost_structure
+  , Placement_Cap_Cost_Option as placement_cap_cost_option
+  , Flighting_Activated as flighting_activated
+  , _DATA_DATE as data_date
+from 
+  ${ref(helpers.tableNameOutput('match_table_placements'))}
+where 
+  _DATA_DATE = _LATEST_DATE 

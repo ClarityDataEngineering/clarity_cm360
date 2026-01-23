@@ -1,0 +1,22 @@
+config {
+  type: 'table', 
+  schema: project_config.STAGING_DATASET,
+  description: "States/regions dimension table from CM360 match tables",
+  bigquery: {
+    labels: {
+      layer: "staging",
+      table_name: "stg_cm360__dim_states",
+      project: `cm360_${project_config.CAMPAIGN_MANAGER_ACCOUNT_ID}`
+    }
+  },
+  tags: ['staging', 'dimension']
+}
+
+select
+  State_Region as region_id
+  , State_Region_Full_Name as region_name
+  , _DATA_DATE as data_date
+from 
+  ${ref(helpers.tableNameOutput('match_table_states'))}
+where 
+  _DATA_DATE = _LATEST_DATE

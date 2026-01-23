@@ -1,0 +1,22 @@
+config {
+  type: 'table', 
+  schema: project_config.STAGING_DATASET,
+  description: "Landing page dimension table",
+  bigquery: {
+    labels: {
+      layer: "staging",
+      table_name: "stg_cm360__dim_landing_pages",
+      project: `cm360_${project_config.CAMPAIGN_MANAGER_ACCOUNT_ID}`
+    }
+  },
+  tags: ['staging', 'dimension']
+}
+
+
+select
+  cast(Landing_Page_URL_ID as int64) as landing_page_url_id
+  , lower(Landing_Page_URL) as landing_page_url
+from 
+  ${ref(helpers.tableNameOutput('match_table_landing_page_url'))}
+where 
+  _DATA_DATE = _LATEST_DATE 

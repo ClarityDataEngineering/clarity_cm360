@@ -1,0 +1,22 @@
+config {
+  type: 'table', 
+  schema: project_config.STAGING_DATASET,
+  description: "Operating systems dimension table from CM360 match tables",
+  bigquery: {
+    labels: {
+      layer: "staging",
+      table_name: "stg_cm360__dim_operating_systems",
+      project: `cm360_${project_config.CAMPAIGN_MANAGER_ACCOUNT_ID}`
+    }
+  },
+  tags: ['staging', 'dimension']
+}
+
+select
+  cast(Operating_System_ID as int64) as operating_system_id
+  , Operating_System as operating_system_name
+  , _DATA_DATE as data_date
+from 
+  ${ref(helpers.tableNameOutput('match_table_operating_systems'))}
+where 
+  _DATA_DATE = _LATEST_DATE

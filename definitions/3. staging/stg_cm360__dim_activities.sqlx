@@ -1,0 +1,35 @@
+config {
+  type: 'table', 
+  schema: project_config.STAGING_DATASET,
+  description: "Activities (Floodlight conversions) dimension table",
+  bigquery: {
+    labels: {
+      layer: "staging",
+      table_name: "stg_cm360__dim_activities",
+      project: `cm360_${project_config.CAMPAIGN_MANAGER_ACCOUNT_ID}`
+    }
+  },
+  tags: ['staging', 'dimension']
+}
+
+
+select
+  cast(cat.Floodlight_Configuration as int64) as floodlight_id
+  , cast(cat.Activity_Group_ID as int64) as activity_group_id
+  , type.Activity_Group as activity_group_name
+  , cat.Activity_Type as activity_type_code
+  , cast(cat.Activity_ID as int64) as activity_id
+  , cat.Activity as activity_name
+  , cat.Activity_Sub_Type as activity_sub_type
+  , cast(cat.Tag_Counting_Method_ID as int64) as tag_counting_method_id
+  , cat._DATA_DATE as data_date
+from 
+  ${ref(helpers.tableNameOutput('match_table_activity_cats'))} as cat
+left join 
+    ${ref(helpers.tableNameOutput('match_table_activity_types'))} as type
+    on cast(cat.Floodlight_Configuration as int64) = cast(type.Floodlight_Configuration as int64)
+    and cast(cat.Activity_Group_ID as int64) = cast(type.Activity_Group_ID as int64)
+    and cat.Activity_Type = type.Activity_Type
+    and type._DATA_DATE = type._LATEST_DATE 
+where 
+  cat._DATA_DATE = cat._LATEST_DATE 

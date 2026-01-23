@@ -1,0 +1,29 @@
+config {
+  type: 'table', 
+  schema: project_config.STAGING_DATASET,
+  description: "Creatives dimension table from CM360 match tables",
+  bigquery: {
+    labels: {
+      layer: "staging",
+      table_name: "stg_cm360__dim_creatives",
+      project: `cm360_${project_config.CAMPAIGN_MANAGER_ACCOUNT_ID}`
+    }
+  },
+  tags: ['staging', 'dimension']
+}
+
+select
+  cast(Rendering_ID as int64) as rendering_id
+  , Creative as creative_name
+  , cast(Creative_ID as int64) as creative_id
+  , Creative_Type as creative_type
+  , date(timestamp_millis(cast(Creative_Last_Modified_Date as int64))) as creative_last_modified_date
+  , Creative_Pixel_Size as creative_pixel_size
+  , Creative_Image_URL
+  , Creative_Version
+  , cast(Advertiser_ID as int64) as advertiser_id
+  , _DATA_DATE as data_date
+from 
+  ${ref(helpers.tableNameOutput('match_table_creatives'))}
+where 
+  _DATA_DATE = _LATEST_DATE

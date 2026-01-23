@@ -1,0 +1,63 @@
+config {
+  type: 'incremental', 
+  schema: project_config.STAGING_DATASET,
+  description: "Standardised impression events from CM360",
+  uniqueKey: ["impression_id", "event_time"],
+  bigquery: {
+    partitionBy: "event_date",
+    clusterBy: ["advertiser_id", "campaign_id", "user_id"],
+    labels: {
+      layer: "staging",
+      table_name: "stg_cm360__impressions",
+      project: `cm360_${project_config.CAMPAIGN_MANAGER_ACCOUNT_ID}`
+    }
+  },
+  tags: ['staging']
+}
+
+pre_operations {
+  declare event_date_checkpoint default (
+    ${when(incremental(),
+      `select date_sub(max(event_date), interval ${project_config.STATIC_INCREMENTAL_DAYS} day) from ${self()}`,
+      `select cast('${project_config.START_DATE}' as date)`)
+    }
+  );
+
+  ${when(incremental(),
+    `delete from ${self()} where event_date >= event_date_checkpoint`)
+  }
+}
+
+-- Standardise column naming
+select 
+  Event_Time as event_time
+  , timestamp_micros(Event_Time) as event_timestamp
+  , date(timestamp_micros(Event_Time)) as event_date
+  , User_ID as user_id
+  , cast(Advertiser_ID as int64) as advertiser_id
+  , cast(Campaign_ID as int64) as campaign_id
+  , cast(Site_ID_DCM as int64) as site_id_dcm
+  , cast(Placement_ID as int64) as placement_id
+  , cast(Ad_ID as int64) as ad_id
+  , cast(Rendering_ID as int64) as rendering_id
+  , Creative_Version as creative_version
+  , cast(Browser_Platform_ID as int64) as browser_platform_id
+  , Browser_Platform_Version as browser_platform_version
+  , cast(Operating_System_ID as int64) as operating_system_id
+  , cast(Designated_Market_Area_DMA_ID as int64) as dma_id
+  , Country_Code as country_code
+  , State_Region as region_id
+  , cast(City_ID as int64) as city_id
+  , ZIP_Postal_Code as zip_postal_code
+  , U_Value as u_value
+  , Impression_ID as impression_id
+  , cast(null as int64) as landing_page_url_id
+  , Creative_Pixel_Size as creative_pixel_size
+  , Active_View_Eligible_Impressions as active_view_eligible_impressions
+  , Active_View_Measurable_Impressions as active_view_measurable_impressions
+  , Active_View_Viewable_Impressions as active_view_viewable_impressions
+  , 'impression' as event_type
+from 
+  ${ref(helpers.tableNameOutput('p_impression'))}
+where 
+  date(timestamp_micros(Event_Time)) >= event_date_checkpoint

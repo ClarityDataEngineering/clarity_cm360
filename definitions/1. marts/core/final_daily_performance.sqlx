@@ -1,0 +1,119 @@
+config {
+  type: 'incremental',
+  schema: project_config.OUTPUT_DATASET,
+  description: "Daily campaign performance metrics - impressions, clicks, spend. Incremental refresh.",
+  uniqueKey: ["event_date", "campaign_id", "placement_id", "ad_id", "rendering_id", "browser_platform_id", "operating_system_id", "country_code", "dma_id"],
+  bigquery: {
+    partitionBy: "event_date",
+    clusterBy: ["advertiser_id", "campaign_id", "placement_id"],
+    labels: {
+      layer: "marts",
+      table_name: "final_performance_daily",
+      project: `cm360_${project_config.CAMPAIGN_MANAGER_ACCOUNT_ID}`
+    }
+  },
+  tags: ['marts', 'core']
+}
+
+pre_operations {
+  declare event_date_checkpoint default (
+    ${when(incremental(),
+      `select date_sub(max(event_date), interval ${project_config.STATIC_INCREMENTAL_DAYS} day) from ${self()}`,
+      `select cast('${project_config.START_DATE}' as date)`)
+    }
+  );
+
+  ${when(incremental(),
+    `delete from ${self()} where event_date >= event_date_checkpoint`)
+  }
+}
+
+select
+  event_date
+  
+  -- Advertiser Dimensions 
+  , advertiser_id
+  , advertiser_name
+  
+  -- Campaign Dimensions 
+  , campaign_id
+  , campaign_name 
+  , campaign_start_date
+  , campaign_end_date
+
+  -- Channel/Site Dimensions 
+  , channel
+  , site_id_dcm 
+  , site_name 
+
+  -- Placement Dimensions 
+  , placement_id 
+  , placement_name
+  , placement_cost_structure
+
+  -- Ad/Creative Dimensions 
+  , ad_id
+  , ad_name
+  , ad_type
+  , rendering_id
+  , creative_name
+  , creative_type
+
+  -- Device Dimensions 
+  , browser_platform_id
+  , browser_name
+
+  -- Geo Dimensions
+  , country_code
+
+  -- Event Metrics 
+  , countif(event_type = 'impression') as impressions
+  , countif(event_type = 'click') as clicks
+  
+  -- Cost Metrics 
+  , sum(event_cost) as media_spend
+  
+  -- Users Metrics 
+  , count(distinct user_id) as unique_users
+  , count(distinct case when event_type = 'click' then user_id end) as unique_clickers
+
+  , count(distinct case when user_id != '0' then user_id end) as consented_users
+  , count(distinct case when user_id = '0' then user_id end) as unconsented_users
+
+  , countif(user_id = '0' and event_type = 'impression') as unconsented_impressions
+  , countif(user_id = '0' and event_type = 'click') as unconsented_clicks
+
+  -- Viewability Metrics 
+  , sum(active_view_eligible_impressions) as active_view_eligible_impressions
+  , sum(active_view_measurable_impressions) as active_view_measurable_impressions
+  , sum(active_view_viewable_impressions) as active_view_viewable_impressions
+
+from 
+  ${ref('int_cm360__events_enriched')}
+
+where 
+  event_date >= event_date_checkpoint
+group by 
+  event_date
+  , advertiser_id
+  , advertiser_name
+  , campaign_id
+  , campaign_name 
+  , campaign_start_date
+  , campaign_end_date
+  , channel
+  , site_id_dcm 
+  , site_name 
+  , placement_id 
+  , placement_name
+  , placement_cost_structure
+  , ad_id
+  , ad_name
+  , ad_type
+  , rendering_id
+  , creative_name
+  , creative_type
+  , browser_platform_id
+  , browser_name
+  , country_code 
+  

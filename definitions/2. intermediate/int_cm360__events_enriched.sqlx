@@ -1,0 +1,104 @@
+config {
+  type: 'incremental', 
+  schema: project_config.INTERMEDIATE_DATASET,
+  description: "Events table enriched with dimensions - contains full history",
+  uniqueKey: ["impression_id", "event_time"],
+  bigquery: {
+    partitionBy: "event_date",
+    clusterBy: ["advertiser_id", "campaign_id", "user_id"],
+    labels: {
+      layer: "intermediate",
+      table_name: "int_cm360__events_enriched",
+      project: `cm360_${project_config.CAMPAIGN_MANAGER_ACCOUNT_ID}`
+    }
+  },
+  tags: ['intermediate']
+}
+
+pre_operations {
+  declare event_date_checkpoint default (
+    ${when(incremental(),
+      `select date_sub(max(event_date), interval ${project_config.STATIC_INCREMENTAL_DAYS} day) from ${self()}`,
+      `select cast('${project_config.START_DATE}' as date)`)
+    }
+  );
+
+  ${when(incremental(),
+    `delete from ${self()} where event_date >= event_date_checkpoint`)
+  }
+}
+
+select
+    e.*
+    -- Advertisier dimensions
+    , adv.advertiser_name
+
+    -- Campaign dimensions 
+    , cmp.campaign_name
+    , cmp.campaign_start_date
+    , cmp.campaign_end_date 
+
+    -- Site dimensions 
+    , ste.site_name
+    , ste.site_directory_name
+    , ste.channel
+
+    -- Landing Page dimensions 
+    , lp.landing_page_url 
+
+    -- Placement dimensions 
+    , plm.placement_name
+    , plm.placement_cost_structure
+
+    -- Placement cost dimensions 
+    , plc.placement_rate
+    , plc.placement_start_date
+    , plc.placement_end_date
+    , plc.placement_total_booked_units
+    , case 
+        when UPPER(plm.placement_cost_structure) like '%CPM%' and e.event_type = 'impression' then
+        plc.placement_rate / 1000.0
+        when UPPER(plm.placement_cost_structure) like '%CPC%' and e.event_type = 'click' then
+        plc.placement_rate
+        when e.event_type = 'impression' and plc.placement_rate is not null then
+        plc.placement_rate / 1000.0
+        else 0
+    end as event_cost
+
+    -- Ad dimensions 
+    , ads.ad_name
+    , ads.ad_type
+
+    -- Creative dimensions 
+    , crv.creative_name
+    , crv.creative_type
+
+    -- Browser dimensions 
+    , brw.browser_name
+    
+from 
+    ${ref('int_cm360__events_union')} e
+left join ${ref("stg_cm360__dim_advertisers")} adv
+  on e.advertiser_id = adv.advertiser_id
+left join ${ref("stg_cm360__dim_campaigns")} cmp
+  on e.campaign_id = cmp.campaign_id
+left join ${ref("stg_cm360__dim_sites")} ste
+  on e.site_id_dcm = ste.site_id_dcm
+left join ${ref("stg_cm360__dim_placements")} plm
+  on e.placement_id = plm.placement_id
+-- NOTE: Unsure how to join this - if placement rates change 
+-- Currently join on placement date and allow 90 grace period for late events
+left join ${ref("stg_cm360__dim_placements_cost")} plc
+  on e.placement_id = plc.placement_id
+  and e.event_date between plc.placement_start_date 
+    and date_add(plc.placement_end_date, interval 90 day) -- Allow late events
+left join ${ref("stg_cm360__dim_landing_pages")} lp
+  on e.landing_page_url_id = lp.landing_page_url_id
+left join ${ref("stg_cm360__dim_ads")} ads
+  on e.ad_id = ads.ad_id
+left join ${ref("stg_cm360__dim_creatives")} crv
+  on e.rendering_id = crv.rendering_id  
+left join ${ref("stg_cm360__dim_browsers")} brw
+  on e.browser_platform_id = brw.browser_platform_id
+where 
+  e.event_date >= event_date_checkpoint

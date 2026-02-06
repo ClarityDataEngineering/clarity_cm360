@@ -18,6 +18,7 @@ select
   , Site_DCM as site_name
   , cast(Site_ID_Site_Directory as int64) as site_directory_id
   , Site_Site_Directory as site_directory_name
+  , ${channel_mapping.channelMapping('Site_DCM')} as channel
   , _DATA_DATE as data_date
 from 
   ${ref(helpers.tableNameOutput('match_table_sites'))}

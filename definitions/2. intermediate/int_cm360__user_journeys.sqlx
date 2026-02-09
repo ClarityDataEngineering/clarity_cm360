@@ -1,0 +1,106 @@
+-- definitions/intermediate/int_cm360__user_journeys.sqlx
+config {
+  type: 'incremental', 
+  schema: project_config.INTERMEDIATE_DATASET,
+  description: "User journeys with configurable attribution windows. Note: This table denormalises touchpoints per window, creating data redundancy for analysis flexibility.",
+  bigquery: {
+    partitionBy: "conversion_date",
+    clusterBy: ["advertiser_id", "attribution_window_days"]
+  },
+  tags: ['intermediate']
+}
+
+pre_operations {
+  declare event_date_checkpoint default (
+    ${when(incremental(),
+      `select date_sub(max(conversion_date), interval ${project_config.STATIC_INCREMENTAL_DAYS} day) from ${self()}`,
+      `select cast('${project_config.START_DATE}' as date)`)
+    }
+  );
+
+  ${when(incremental(),
+    `delete from ${self()} where conversion_date >= event_date_checkpoint`)
+  }
+}
+
+-- Generate journeys for multiple attribution windows - 30, 60 & 90 days
+with attribution_windows as (
+  select window_days
+  from unnest([30, 60, 90]) as window_days
+),
+-- Takes each conversion and creates 3 copies (one row per attribution window) 
+-- We remove any user_ids with 0 (i.e. users that do not consent cookies)
+conversions_with_windows as (
+  select 
+    c.*,
+    w.window_days as attribution_window_days
+  from ${ref("stg_cm360__activities")} c
+  cross join attribution_windows w
+  where c.event_date >= event_date_checkpoint
+  and c.user_id != '0'  
+)
+-- Main Query - join conversions to their touchpoints
+select
+  cw.attribution_window_days,
+  -- conversion details
+  cw.user_id,
+  cw.event_timestamp as conversion_timestamp,
+  cw.event_date as conversion_date,
+  cw.activity_id,
+  act.activity_name as conversion_name,
+  act.activity_type as conversion_category,
+  act.activity_category as conversion_type,
+  cw.total_conversions,
+  cw.total_revenue,
+  cw.conversion_id,
+  cw.attribution_type,
+  cw.transaction_id,
+  cw.order_id,
+  cw.advertiser_id,
+  -- Advertiser details
+  adv.advertiser_name,
+  
+  -- Touchpoint details
+  e.event_time as touchpoint_time,
+  e.event_timestamp as touchpoint_timestamp,
+  e.event_date as touchpoint_date,
+  e.event_type as touchpoint_type,
+  e.channel as touchpoint_channel,
+  e.campaign_name as touchpoint_campaign,
+  e.site_name as touchpoint_site,
+  e.placement_name as touchpoint_placement,
+  e.event_cost as touchpoint_cost,
+  
+  -- Journey metrics
+  timestamp_diff(cw.event_timestamp, e.event_timestamp, day) as days_to_conversion,
+  timestamp_diff(cw.event_timestamp, e.event_timestamp, hour) as hours_to_conversion,
+  
+  -- Touchpoint positioning
+  row_number() over (
+    partition by cw.user_id, cw.event_timestamp, cw.activity_id, cw.attribution_window_days
+    order by e.event_timestamp
+  ) as touchpoint_position,
+  
+  count(*) over (
+    partition by cw.user_id, cw.event_timestamp, cw.activity_id, cw.attribution_window_days
+  ) as total_touchpoints
+  
+from conversions_with_windows cw
+
+inner join ${ref("int_cm360__events_enriched")} e
+  on cw.user_id = e.user_id
+  and e.advertiser_id = cw.advertiser_id
+  
+  -- Hard filter for partition pruning.
+  -- We use the MAX window (90 days) to limit the partition scan on the events table.
+  and e.event_date >= date_sub(cw.event_date, interval 90 day)
+  and e.event_date <= cw.event_date
+
+  -- Dynamic lookback based on the specific window row (30, 60, or 90)
+  and e.event_timestamp <= cw.event_timestamp
+  and e.event_timestamp >= timestamp_sub(cw.event_timestamp, interval cw.attribution_window_days day)
+
+left join ${ref("stg_cm360__dim_activities")} act
+  on cw.activity_id = act.activity_id
+left join ${ref("stg_cm360__dim_advertisers")} adv
+  on cw.advertiser_id = adv.advertiser_id

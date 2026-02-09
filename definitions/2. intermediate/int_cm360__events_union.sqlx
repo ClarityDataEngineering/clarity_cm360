@@ -1,0 +1,109 @@
+config {
+  type: 'incremental', 
+  schema: project_config.INTERMEDIATE_DATASET,
+  description: "Union of all impression and click events - contains full history",
+  uniqueKey: ["impression_id", "event_time"],
+  bigquery: {
+    partitionBy: "event_date",
+    clusterBy: ["advertiser_id", "campaign_id", "user_id"],
+    labels: {
+      layer: "intermediate",
+      table_name: "int_cm360__events_union",
+      project: `cm360_${project_config.CAMPAIGN_MANAGER_ACCOUNT_ID}`
+    }
+  },
+  tags: ['intermediate']
+}
+
+pre_operations {
+  declare event_date_checkpoint default (
+    ${when(incremental(),
+      `select date_sub(max(event_date), interval ${project_config.STATIC_INCREMENTAL_DAYS} day) from ${self()}`,
+      `select cast('${project_config.START_DATE}' as date)`)
+    }
+  );
+
+  ${when(incremental(),
+    `delete from ${self()} where event_date >= event_date_checkpoint`)
+  }
+}
+
+-- Click and impression events unionised with standardised columns 
+with act_clicks as (
+    select
+        event_time
+        , event_timestamp
+        , event_date
+        , user_id
+        , advertiser_id
+        , campaign_id
+        , site_id_dcm 
+        , placement_id
+        , ad_id
+        , rendering_id
+        , creative_version
+        , browser_platform_id
+        , browser_platform_version
+        , operating_system_id
+        , dma_id
+        , city_id
+        , country_code
+        , region_id
+        , zip_postal_code
+        , u_value
+        , impression_id
+        , landing_page_url_id
+        , creative_pixel_size
+        , sa360_ad_group_id
+        , sa360_campaign_id
+        , sa360_keyword_id
+        , cast(null as int64) as active_view_eligible_impressions
+        , cast(null as int64) as active_view_measurable_impressions
+        , cast(null as int64) as active_view_viewable_impressions
+        , event_type
+    from 
+        ${ref('stg_cm360__clicks')}
+    where
+        event_date >= event_date_checkpoint
+)
+, act_impressions as (
+    select
+        event_time
+        , event_timestamp
+        , event_date
+        , user_id
+        , advertiser_id
+        , campaign_id
+        , site_id_dcm 
+        , placement_id
+        , ad_id
+        , rendering_id
+        , creative_version
+        , browser_platform_id
+        , browser_platform_version
+        , operating_system_id
+        , dma_id
+        , city_id
+        , country_code
+        , region_id
+        , zip_postal_code
+        , u_value
+        , impression_id
+        , landing_page_url_id
+        , creative_pixel_size
+        , cast(null as string) as sa360_ad_group_id
+        , cast(null as string) as sa360_campaign_id
+        , cast(null as string) as sa360_keyword_id
+        , active_view_eligible_impressions
+        , active_view_measurable_impressions
+        , active_view_viewable_impressions
+        , event_type
+    from 
+        ${ref('stg_cm360__impressions')}
+    where
+        event_date >= event_date_checkpoint
+)
+
+select * from act_clicks
+union all 
+select * from act_impressions

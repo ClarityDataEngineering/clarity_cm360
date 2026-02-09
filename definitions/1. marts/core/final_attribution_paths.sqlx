@@ -1,0 +1,174 @@
+config {
+  type: 'incremental',
+  schema: project_config.OUTPUT_DATASET,
+  description: "Conversion paths with attribution models (linear, first-touch, last-touch, u-shaped) across multiple windows",
+  uniqueKey: ["user_id", "conversion_timestamp", "activity_id", "attribution_window_days"],
+  bigquery: {
+    partitionBy: "conversion_date",
+    clusterBy: ["advertiser_id", "attribution_window_days"],
+    labels: {
+      layer: "marts",
+      table_name: "fct_attribution_paths",
+      project: `cm360_${project_config.CAMPAIGN_MANAGER_ACCOUNT_ID}`
+    }
+  },
+  tags: ['marts', 'core', 'attribution']
+}
+
+pre_operations {
+  declare event_date_checkpoint default (
+    ${when(incremental(),
+      `select date_sub(max(conversion_date), interval ${project_config.STATIC_INCREMENTAL_DAYS} day) from ${self()}`,
+      `select cast('${project_config.START_DATE}' as date)`)
+    }
+  );
+
+  ${when(incremental(),
+    `delete from ${self()} where conversion_date >= event_date_checkpoint`)
+  }
+}
+
+with path_summary as (
+  select
+    attribution_window_days
+    
+    -- Conversion Dimensions 
+    , user_id
+    , conversion_timestamp
+    , conversion_date
+
+    -- Advertiser 
+    , advertiser_id
+    , advertiser_name 
+
+    -- Conversion details 
+    , activity_id
+    , conversion_name
+    , conversion_category
+    , conversion_type
+    , attribution_type
+    , transaction_id
+    , order_id
+    , total_conversions
+    , total_revenue
+
+    -- Journey Metadata 
+    , max(total_touchpoints) as total_touchpoints
+    , max(days_to_conversion) as journey_length_days 
+    , min(touchpoint_date) as first_touch_date
+    , max(touchpoint_date) as last_touch_date 
+
+    -- First touch details 
+    , max(case when touchpoint_position = 1 then touchpoint_channel end) as first_touch_channel
+    , max(case when touchpoint_position = 1 then touchpoint_campaign end) as first_touch_campaign 
+    , max(case when touchpoint_position = 1 then touchpoint_type end) as first_touch_type 
+
+    -- Last touch details 
+    , max(case when touchpoint_position = total_touchpoints then touchpoint_channel end) as last_touch_channel 
+    , max(case when touchpoint_position = total_touchpoints then touchpoint_campaign end) as last_touch_campaign 
+    , max(case when touchpoint_position = total_touchpoints then touchpoint_type end) as last_touch_type 
+
+    -- Journey cost 
+    , sum(touchpoint_cost) as total_journey_cost
+
+    -- Channel path
+    , string_agg(
+      concat(touchpoint_channel, ' (', touchpoint_type, ')'),
+      ' → '
+      order by touchpoint_position
+    ) as channel_path
+
+    -- Touchpoint type breakdown 
+    , countif(touchpoint_type = 'impression') as total_impressions
+    , countif(touchpoint_type = 'click') as total_clicks
+
+    -- Channel specific touchpoints (Note: Rework this to pass through custom channel groupings)
+    , countif(lower(touchpoint_channel) like 'search') as search_touches
+    , countif(lower(touchpoint_channel) like '%display%') as display_touches
+    , countif(lower(touchpoint_channel) like '%video%') as video_touches
+    , countif(lower(touchpoint_channel) like '%social%') as social_touches
+    , countif(lower(touchpoint_channel) like '%audio%') as audio_touches
+  from 
+    ${ref('int_cm360__user_journeys')}
+  where 
+    conversion_date >= event_date_checkpoint
+  group by 
+    attribution_window_days
+    , user_id
+    , conversion_timestamp
+    , conversion_date
+    , advertiser_id
+    , advertiser_name 
+    , activity_id
+    , conversion_name
+    , conversion_category
+    , conversion_type
+    , attribution_type
+    , transaction_id
+    , order_id
+    , total_conversions
+    , total_revenue
+)
+
+select 
+  *
+  -- Linear attribution (equal credit to all)
+  , safe_divide(total_revenue, total_touchpoints) as linear_attribution_revenue 
+  , safe_divide(total_journey_cost, total_touchpoints) as linear_attribution_cost
+
+  -- First touch attribution (100% if single, else 40%)
+  , case 
+      when total_touchpoints = 1 then total_revenue
+      else total_revenue * 0.4
+    end as first_touch_attribution_revenue
+  
+  , case 
+      when total_touchpoints = 1 then total_journey_cost
+      else total_journey_cost * 0.4
+    end as first_touch_attribution_cost
+
+  -- Last touch attribution (100% if single, else 40%)
+  , case 
+      when total_touchpoints = 1 then total_revenue
+      else total_revenue * 0.4
+    end as last_touch_attribution_revenue
+  
+  , case 
+      when total_touchpoints = 1 then total_journey_cost
+      else total_journey_cost * 0.4
+    end as last_touch_attribution_cost
+
+  -- U-SHAPED ATTRIBUTION 
+  -- Logic: 40% First, 40% Last, 20% Middle.
+  -- Edge Case: If exactly 2 touches, split 50/50 (handled implicitly by giving 0 to middle here
+  -- and relying on First/Last columns in the touchpoint_credit table, or by custom logic below).
+  -- Revenue allocated to the "Middle" bucket (to be shared by middle touchpoints)
+  , case 
+      when total_touchpoints <= 2 then 0
+      else total_revenue * 0.2
+    end as u_shaped_middle_total_revenue
+  
+  -- Revenue per individual middle touchpoint
+  , case 
+      when total_touchpoints <= 2 then 0
+      else safe_divide(total_revenue * 0.2, total_touchpoints - 2)
+    end as u_shaped_revenue_per_middle_touch
+  
+  -- Cost allocated to the "Middle" bucket
+  , case 
+      when total_touchpoints <= 2 then 0
+      else total_journey_cost * 0.2
+    end as u_shaped_middle_total_cost
+  
+  -- Cost per individual middle touchpoint
+  , case 
+      when total_touchpoints <= 2 then 0
+      else safe_divide(total_journey_cost * 0.2, total_touchpoints - 2)
+    end as u_shaped_cost_per_middle_touch
+
+  -- Performance Metrics
+  , safe_divide(total_revenue, nullif(total_journey_cost, 0)) as journey_roas
+  , safe_divide(total_journey_cost, total_conversions) as cost_per_conversion
+  , safe_divide(total_touchpoints, total_conversions) as touchpoints_per_conversion
+from 
+  path_summary

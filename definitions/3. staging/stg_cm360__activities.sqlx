@@ -66,6 +66,8 @@ select
   , Sa360_Keyword_ID as sa360_keyword_id
   , Total_Revenue as total_revenue_micros
   , Total_Revenue / 1000000.0 as total_revenue
+  , 1 as total_conversions
+  , 'activity' as event_type
 from 
   ${ref(helpers.tableNameOutput('p_activity'))}
 where 

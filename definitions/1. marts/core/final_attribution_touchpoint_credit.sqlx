@@ -1,0 +1,158 @@
+config {
+  type: 'incremental',
+  schema: project_config.OUTPUT_DATASET,
+  description: "Attribution credit allocated to each individual touchpoint - use for channel/campaign performance analysis",
+  uniqueKey: ["user_id", "conversion_timestamp", "activity_id", "attribution_window_days", "touchpoint_timestamp"],
+  bigquery: {
+    partitionBy: "conversion_date",
+    clusterBy: ["advertiser_id", "touchpoint_channel", "attribution_window_days"],
+    labels: {
+      layer: "marts",
+      table_name: "fct_attribution_touchpoint_credit",
+      project: `cm360_${project_config.CAMPAIGN_MANAGER_ACCOUNT_ID}`
+    }
+  },
+  tags: ['marts', 'core', 'attribution']
+}
+
+pre_operations {
+  declare event_date_checkpoint default (
+    ${when(incremental(),
+      `select date_sub(max(conversion_date), interval ${project_config.STATIC_INCREMENTAL_DAYS} day) from ${self()}`,
+      `select cast('${project_config.START_DATE}' as date)`)
+    }
+  );
+
+  ${when(incremental(),
+    `delete from ${self()} where conversion_date >= event_date_checkpoint`)
+  }
+}
+
+-- ============================================================================
+-- ATTRIBUTION TOUCHPOINT CREDIT TABLE
+-- ============================================================================
+-- One row per touchpoint (not per conversion)
+-- Shows HOW MUCH credit each touchpoint receives under different models
+-- 
+-- USE CASE: Aggregate by channel/campaign to see attributed performance
+-- Example: "LinkedIn generated $50K in linear-attributed revenue"
+--
+-- DIFFERENCE FROM PATHS TABLE:
+-- - Paths table: One row per conversion (shows the full journey)
+-- - Credit table: One row per touchpoint (shows credit per interaction)
+-- ============================================================================
+
+select
+  attribution_window_days
+  
+  -- Conversion dimensions
+  , conversion_date
+  , conversion_timestamp
+  , user_id
+  , advertiser_id
+  , advertiser_name
+  , activity_id
+  , conversion_name
+  , conversion_category
+  , conversion_type
+  , attribution_type
+  , total_conversions
+  , total_revenue
+  
+  -- Touchpoint dimensions
+  , touchpoint_date
+  , touchpoint_timestamp
+  , touchpoint_channel
+  , touchpoint_campaign
+  , touchpoint_site
+  , touchpoint_placement
+  , touchpoint_type
+  , touchpoint_cost
+  
+  -- Journey dimensions
+  , touchpoint_position
+  , total_touchpoints
+  , days_to_conversion
+  , hours_to_conversion
+  
+  -- Linear attribution
+  , safe_divide(total_revenue, total_touchpoints) as linear_revenue_credit
+  , safe_divide(touchpoint_cost, total_touchpoints) as linear_cost_credit
+  , safe_divide(1.0, total_touchpoints) as linear_credit_weight
+  
+  -- First touch attribution
+  , case
+      when total_touchpoints = 1 then total_revenue
+      when touchpoint_position = 1 then total_revenue * 0.4
+      else 0
+    end as first_touch_revenue_credit
+  
+  , case
+      when total_touchpoints = 1 then touchpoint_cost
+      when touchpoint_position = 1 then touchpoint_cost * 0.4
+      else 0
+    end as first_touch_cost_credit
+  
+  , case
+      when total_touchpoints = 1 then 1.0
+      when touchpoint_position = 1 then 0.4
+      else 0.0
+    end as first_touch_credit_weight
+  
+  -- Last touch attribution
+  , case
+      when total_touchpoints = 1 then total_revenue
+      when touchpoint_position = total_touchpoints then total_revenue * 0.4
+      else 0
+    end as last_touch_revenue_credit
+  
+  , case
+      when total_touchpoints = 1 then touchpoint_cost
+      when touchpoint_position = total_touchpoints then touchpoint_cost * 0.4
+      else 0
+    end as last_touch_cost_credit
+  
+  , case
+      when total_touchpoints = 1 then 1.0
+      when touchpoint_position = total_touchpoints then 0.4
+      else 0.0
+    end as last_touch_credit_weight
+  
+  -- U-shaped attribution
+  , case
+      when total_touchpoints = 1 then total_revenue
+      when touchpoint_position = 1 then total_revenue * 0.4
+      when touchpoint_position = total_touchpoints then total_revenue * 0.4
+      when total_touchpoints = 2 then 0
+      else safe_divide(total_revenue * 0.2, total_touchpoints - 2)
+    end as u_shaped_revenue_credit
+  
+  , case
+      when total_touchpoints = 1 then touchpoint_cost
+      when touchpoint_position = 1 then touchpoint_cost * 0.4
+      when touchpoint_position = total_touchpoints then touchpoint_cost * 0.4
+      when total_touchpoints = 2 then 0
+      else safe_divide(touchpoint_cost * 0.2, total_touchpoints - 2)
+    end as u_shaped_cost_credit
+  
+  , case
+      when total_touchpoints = 1 then 1.0
+      when touchpoint_position = 1 then 0.4
+      when touchpoint_position = total_touchpoints then 0.4
+      when total_touchpoints = 2 then 0.0
+      else safe_divide(0.2, total_touchpoints - 2)
+    end as u_shaped_credit_weight
+  
+  -- Touchpoint flags
+  , case when touchpoint_position = 1 then true else false end as is_first_touch
+  , case when touchpoint_position = total_touchpoints then true else false end as is_last_touch
+  , case 
+      when touchpoint_position > 1 and touchpoint_position < total_touchpoints then true 
+      else false 
+    end as is_middle_touch
+  , case when total_touchpoints = 1 then true else false end as is_single_touch
+
+from ${ref("int_cm360__user_journeys")}
+
+where 
+  conversion_date >= event_date_checkpoint

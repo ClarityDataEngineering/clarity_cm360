@@ -16,7 +16,8 @@ config {
 select
   cast(cat.Floodlight_Configuration as int64) as floodlight_id
   , cast(cat.Activity_Group_ID as int64) as activity_group_id
-  , type.Activity_Group as activity_group_name
+  , type.Activity_Group as activity_type
+  , coalesce(type.Activity_Group, 'Conversion') as activity_category
   , cat.Activity_Type as activity_type_code
   , cast(cat.Activity_ID as int64) as activity_id
   , cat.Activity as activity_name

@@ -18,6 +18,7 @@ select
   , cast(Site_ID_DCM as int64) as site_id_dcm
   , cast(Placement_ID as int64) as placement_id
   , cast(Activity_ID as int64) as activity_id
+  , Placement as placement_name
   , Site_Keyname as site_keyname
   , Content_Category as content_category
   , Placement_Strategy as placement_strategy 

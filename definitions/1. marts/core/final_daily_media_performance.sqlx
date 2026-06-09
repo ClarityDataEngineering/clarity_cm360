@@ -1,0 +1,160 @@
+config {
+  type: 'incremental',
+  schema: project_config.OUTPUT_DATASET,
+  description: "Daily media performance with delivery metrics and 90-day attributed conversions. Grain: date / advertiser / campaign / site / placement. Primary dashboard table for site and placement level reporting.",
+  uniqueKey: ["event_date", "advertiser_id", "campaign_id", "site_id_dcm", "placement_id"],
+  bigquery: {
+    partitionBy: "event_date",
+    clusterBy: ["advertiser_id", "campaign_id", "site_id_dcm"],
+    labels: {
+      layer: "marts",
+      table_name: "final_daily_media_performance",
+      project: `cm360_${project_config.CAMPAIGN_MANAGER_ACCOUNT_ID}`
+    }
+  },
+  tags: ['marts', 'core']
+}
+
+pre_operations {
+  declare event_date_checkpoint default (
+    ${when(incremental(),
+      `select date_sub(max(event_date), interval ${project_config.STATIC_INCREMENTAL_DAYS} day) from ${self()}`,
+      `select cast('${project_config.START_DATE}' as date)`)
+    }
+  );
+
+  ${when(incremental(),
+    `delete from ${self()} where event_date >= event_date_checkpoint`)
+  }
+}
+
+-- Delivery metrics aggregated from daily performance at site/placement grain
+with delivery as (
+  select
+    event_date
+    , advertiser_id
+    , advertiser_name
+    , campaign_id
+    , campaign_name
+    , campaign_start_date
+    , campaign_end_date
+    , channel
+    , site_id_dcm
+    , site_name
+    , placement_id
+    , placement_name
+    , placement_cost_structure
+
+    -- Delivery metrics
+    , sum(impressions) as impressions
+    , sum(clicks) as clicks
+    , sum(media_spend) as media_spend
+
+    -- Viewability metrics
+    , sum(active_view_eligible_impressions) as active_view_eligible_impressions
+    , sum(active_view_measurable_impressions) as active_view_measurable_impressions
+    , sum(active_view_viewable_impressions) as active_view_viewable_impressions
+
+  from ${ref('final_daily_performance')}
+  where event_date >= event_date_checkpoint
+  group by
+    event_date
+    , advertiser_id
+    , advertiser_name
+    , campaign_id
+    , campaign_name
+    , campaign_start_date
+    , campaign_end_date
+    , channel
+    , site_id_dcm
+    , site_name
+    , placement_id
+    , placement_name
+    , placement_cost_structure
+),
+
+-- Attribution metrics aggregated from touchpoint credit (90-day window)
+-- Joined by touchpoint_date so delivery and conversions align to the same date
+attributed as (
+  select
+    touchpoint_date as event_date
+    , advertiser_id
+    , touchpoint_campaign_id as campaign_id
+    , touchpoint_site_id as site_id_dcm
+    , touchpoint_placement_id as placement_id
+
+    -- Linear attribution
+    , sum(linear_credit_weight) as linear_attributed_conversions
+    , sum(linear_revenue_credit) as linear_attributed_revenue
+
+    -- First touch attribution
+    , sum(first_touch_credit_weight) as first_touch_attributed_conversions
+    , sum(first_touch_revenue_credit) as first_touch_attributed_revenue
+
+    -- Last touch attribution
+    , sum(last_touch_credit_weight) as last_touch_attributed_conversions
+    , sum(last_touch_revenue_credit) as last_touch_attributed_revenue
+
+    -- U-shaped attribution
+    , sum(u_shaped_credit_weight) as u_shaped_attributed_conversions
+    , sum(u_shaped_revenue_credit) as u_shaped_attributed_revenue
+
+  from ${ref('final_attribution_touchpoint_credit')}
+  where touchpoint_date >= event_date_checkpoint
+    and attribution_window_days = ${project_config.LOOKBACK_DAYS_ATTRIBUTION}
+  group by
+    touchpoint_date
+    , advertiser_id
+    , touchpoint_campaign_id
+    , touchpoint_site_id
+    , touchpoint_placement_id
+)
+
+select
+  d.event_date
+  , d.advertiser_id
+  , d.advertiser_name
+  , d.campaign_id
+  , d.campaign_name
+  , d.campaign_start_date
+  , d.campaign_end_date
+  , d.channel
+  , d.site_id_dcm
+  , d.site_name
+  , d.placement_id
+  , d.placement_name
+  , d.placement_cost_structure
+
+  -- Delivery metrics
+  , d.impressions
+  , d.clicks
+  , d.media_spend
+
+  -- Viewability metrics
+  , d.active_view_eligible_impressions
+  , d.active_view_measurable_impressions
+  , d.active_view_viewable_impressions
+
+  -- Attributed conversion metrics (linear)
+  , coalesce(a.linear_attributed_conversions, 0) as linear_attributed_conversions
+  , coalesce(a.linear_attributed_revenue, 0) as linear_attributed_revenue
+
+  -- Attributed conversion metrics (first touch)
+  , coalesce(a.first_touch_attributed_conversions, 0) as first_touch_attributed_conversions
+  , coalesce(a.first_touch_attributed_revenue, 0) as first_touch_attributed_revenue
+
+  -- Attributed conversion metrics (last touch)
+  , coalesce(a.last_touch_attributed_conversions, 0) as last_touch_attributed_conversions
+  , coalesce(a.last_touch_attributed_revenue, 0) as last_touch_attributed_revenue
+
+  -- Attributed conversion metrics (u-shaped)
+  , coalesce(a.u_shaped_attributed_conversions, 0) as u_shaped_attributed_conversions
+  , coalesce(a.u_shaped_attributed_revenue, 0) as u_shaped_attributed_revenue
+
+from delivery d
+left join attributed a
+  on d.event_date = a.event_date
+  and d.advertiser_id = a.advertiser_id
+  and d.campaign_id = a.campaign_id
+  and d.site_id_dcm = a.site_id_dcm
+  and d.placement_id = a.placement_id

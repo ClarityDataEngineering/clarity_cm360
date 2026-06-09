@@ -1,0 +1,84 @@
+config {
+  type: 'incremental',
+  schema: project_config.OUTPUT_DATASET,
+  description: "Daily attributed conversions by floodlight activity, campaign, site, and placement. 90-day attribution window. Use alongside final_daily_media_performance for conversion breakdowns by floodlight.",
+  uniqueKey: ["event_date", "advertiser_id", "campaign_id", "site_id_dcm", "placement_id", "activity_id"],
+  bigquery: {
+    partitionBy: "event_date",
+    clusterBy: ["advertiser_id", "campaign_id", "activity_id"],
+    labels: {
+      layer: "marts",
+      table_name: "final_daily_conversions",
+      project: `cm360_${project_config.CAMPAIGN_MANAGER_ACCOUNT_ID}`
+    }
+  },
+  tags: ['marts', 'core']
+}
+
+pre_operations {
+  declare event_date_checkpoint default (
+    ${when(incremental(),
+      `select date_sub(max(event_date), interval ${project_config.STATIC_INCREMENTAL_DAYS} day) from ${self()}`,
+      `select cast('${project_config.START_DATE}' as date)`)
+    }
+  );
+
+  ${when(incremental(),
+    `delete from ${self()} where event_date >= event_date_checkpoint`)
+  }
+}
+
+select
+  touchpoint_date as event_date
+  , advertiser_id
+  , advertiser_name
+  , touchpoint_campaign_id as campaign_id
+  , touchpoint_campaign as campaign_name
+  , touchpoint_channel as channel
+  , touchpoint_site_id as site_id_dcm
+  , touchpoint_site as site_name
+  , touchpoint_placement_id as placement_id
+  , touchpoint_placement as placement_name
+
+  -- Floodlight activity dimensions
+  , activity_id
+  , conversion_name
+  , conversion_category
+  , conversion_type
+  , attribution_type
+
+  -- Linear attribution
+  , sum(linear_credit_weight) as linear_attributed_conversions
+  , sum(linear_revenue_credit) as linear_attributed_revenue
+
+  -- First touch attribution
+  , sum(first_touch_credit_weight) as first_touch_attributed_conversions
+  , sum(first_touch_revenue_credit) as first_touch_attributed_revenue
+
+  -- Last touch attribution
+  , sum(last_touch_credit_weight) as last_touch_attributed_conversions
+  , sum(last_touch_revenue_credit) as last_touch_attributed_revenue
+
+  -- U-shaped attribution
+  , sum(u_shaped_credit_weight) as u_shaped_attributed_conversions
+  , sum(u_shaped_revenue_credit) as u_shaped_attributed_revenue
+
+from ${ref('final_attribution_touchpoint_credit')}
+where touchpoint_date >= event_date_checkpoint
+  and attribution_window_days = ${project_config.LOOKBACK_DAYS_ATTRIBUTION}
+group by
+  touchpoint_date
+  , advertiser_id
+  , advertiser_name
+  , touchpoint_campaign_id
+  , touchpoint_campaign
+  , touchpoint_channel
+  , touchpoint_site_id
+  , touchpoint_site
+  , touchpoint_placement_id
+  , touchpoint_placement
+  , activity_id
+  , conversion_name
+  , conversion_category
+  , conversion_type
+  , attribution_type

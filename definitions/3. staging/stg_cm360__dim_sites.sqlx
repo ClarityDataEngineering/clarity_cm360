@@ -14,13 +14,12 @@ config {
 
 
 select
-  cast(Site_ID_DCM as int64) as site_id_dcm
-  , Site_DCM as site_name
-  , cast(Site_ID_Site_Directory as int64) as site_directory_id
-  , Site_Site_Directory as site_directory_name
-  , ${channel_mapping.channelMapping('Site_DCM')} as channel
-  , _DATA_DATE as data_date
-from 
-  ${ref(helpers.tableNameOutput('match_table_sites'))}
-where 
-  _DATA_DATE = _LATEST_DATE 
+  cast(s.Site_ID_DCM as int64) as site_id_dcm
+  , s.Site_DCM as site_name
+  , cast(s.Site_ID_Site_Directory as int64) as site_directory_id
+  , s.Site_Site_Directory as site_directory_name
+  , s._DATA_DATE as data_date
+from
+  ${ref(helpers.tableNameOutput('match_table_sites'))} s
+where
+  s._DATA_DATE = s._LATEST_DATE

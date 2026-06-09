@@ -1,8 +1,9 @@
 -- definitions/intermediate/int_cm360__user_journeys.sqlx
 config {
-  type: 'incremental', 
+  type: 'incremental',
   schema: project_config.INTERMEDIATE_DATASET,
   description: "User journeys with configurable attribution windows. Note: This table denormalises touchpoints per window, creating data redundancy for analysis flexibility.",
+  uniqueKey: ["user_id", "conversion_timestamp", "activity_id", "attribution_window_days", "touchpoint_timestamp"],
   bigquery: {
     partitionBy: "conversion_date",
     clusterBy: ["advertiser_id", "attribution_window_days"]
@@ -66,8 +67,11 @@ select
   e.event_date as touchpoint_date,
   e.event_type as touchpoint_type,
   e.channel as touchpoint_channel,
+  e.campaign_id as touchpoint_campaign_id,
   e.campaign_name as touchpoint_campaign,
+  e.site_id_dcm as touchpoint_site_id,
   e.site_name as touchpoint_site,
+  e.placement_id as touchpoint_placement_id,
   e.placement_name as touchpoint_placement,
   e.event_cost as touchpoint_cost,
   
@@ -91,8 +95,7 @@ inner join ${ref("int_cm360__events_enriched")} e
   on cw.user_id = e.user_id
   and e.advertiser_id = cw.advertiser_id
   
-  -- Hard filter for partition pruning.
-  -- We use the MAX window (90 days) to limit the partition scan on the events table.
+  -- Hard filter for partition pruning (90 days = max attribution window).
   and e.event_date >= date_sub(cw.event_date, interval 90 day)
   and e.event_date <= cw.event_date
 

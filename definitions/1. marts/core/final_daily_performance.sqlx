@@ -59,12 +59,16 @@ select
   , creative_name
   , creative_type
 
-  -- Device Dimensions 
+  -- Device Dimensions
   , browser_platform_id
   , browser_name
+  , operating_system_id
+  , operating_system_name
 
   -- Geo Dimensions
   , country_code
+  , dma_id
+  , dma_name
 
   -- Event Metrics 
   , countif(event_type = 'impression') as impressions
@@ -78,7 +82,7 @@ select
   , count(distinct case when event_type = 'click' then user_id end) as unique_clickers
 
   , count(distinct case when user_id != '0' then user_id end) as consented_users
-  , count(distinct case when user_id = '0' then user_id end) as unconsented_users
+  , countif(user_id = '0') as unconsented_events
 
   , countif(user_id = '0' and event_type = 'impression') as unconsented_impressions
   , countif(user_id = '0' and event_type = 'click') as unconsented_clicks
@@ -115,5 +119,8 @@ group by
   , creative_type
   , browser_platform_id
   , browser_name
-  , country_code 
-  
+  , operating_system_id
+  , operating_system_name
+  , country_code
+  , dma_id
+  , dma_name

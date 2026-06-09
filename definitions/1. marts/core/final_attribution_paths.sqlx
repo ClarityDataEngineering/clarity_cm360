@@ -58,15 +58,17 @@ with path_summary as (
     , min(touchpoint_date) as first_touch_date
     , max(touchpoint_date) as last_touch_date 
 
-    -- First touch details 
+    -- First touch details
     , max(case when touchpoint_position = 1 then touchpoint_channel end) as first_touch_channel
-    , max(case when touchpoint_position = 1 then touchpoint_campaign end) as first_touch_campaign 
-    , max(case when touchpoint_position = 1 then touchpoint_type end) as first_touch_type 
+    , max(case when touchpoint_position = 1 then touchpoint_campaign_id end) as first_touch_campaign_id
+    , max(case when touchpoint_position = 1 then touchpoint_campaign end) as first_touch_campaign
+    , max(case when touchpoint_position = 1 then touchpoint_type end) as first_touch_type
 
-    -- Last touch details 
-    , max(case when touchpoint_position = total_touchpoints then touchpoint_channel end) as last_touch_channel 
-    , max(case when touchpoint_position = total_touchpoints then touchpoint_campaign end) as last_touch_campaign 
-    , max(case when touchpoint_position = total_touchpoints then touchpoint_type end) as last_touch_type 
+    -- Last touch details
+    , max(case when touchpoint_position = total_touchpoints then touchpoint_channel end) as last_touch_channel
+    , max(case when touchpoint_position = total_touchpoints then touchpoint_campaign_id end) as last_touch_campaign_id
+    , max(case when touchpoint_position = total_touchpoints then touchpoint_campaign end) as last_touch_campaign
+    , max(case when touchpoint_position = total_touchpoints then touchpoint_type end) as last_touch_type
 
     -- Journey cost 
     , sum(touchpoint_cost) as total_journey_cost
@@ -82,12 +84,8 @@ with path_summary as (
     , countif(touchpoint_type = 'impression') as total_impressions
     , countif(touchpoint_type = 'click') as total_clicks
 
-    -- Channel specific touchpoints (Note: Rework this to pass through custom channel groupings)
-    , countif(lower(touchpoint_channel) like 'search') as search_touches
-    , countif(lower(touchpoint_channel) like '%display%') as display_touches
-    , countif(lower(touchpoint_channel) like '%video%') as video_touches
-    , countif(lower(touchpoint_channel) like '%social%') as social_touches
-    , countif(lower(touchpoint_channel) like '%audio%') as audio_touches
+    -- Channel specific touchpoints
+    , ${helpers.channelTouchpoints('touchpoint_channel')}
   from 
     ${ref('int_cm360__user_journeys')}
   where 

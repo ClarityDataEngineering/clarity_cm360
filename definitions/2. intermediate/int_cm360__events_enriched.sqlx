@@ -41,7 +41,9 @@ select
     -- Site dimensions 
     , ste.site_name
     , ste.site_directory_name
-    , ste.channel
+
+    -- Channel Dimension (resolved per placement in stg_cm360__dim_channels)
+    , ch.channel
 
     -- Landing Page dimensions 
     , lp.landing_page_url 
@@ -73,9 +75,15 @@ select
     , crv.creative_name
     , crv.creative_type
 
-    -- Browser dimensions 
+    -- Browser dimensions
     , brw.browser_name
-    
+
+    -- Operating System dimensions
+    , os.operating_system_name
+
+    -- Geo dimensions
+    , dma.dma_name
+
 from 
     ${ref('int_cm360__events_union')} e
 left join ${ref("stg_cm360__dim_advertisers")} adv
@@ -86,12 +94,16 @@ left join ${ref("stg_cm360__dim_sites")} ste
   on e.site_id_dcm = ste.site_id_dcm
 left join ${ref("stg_cm360__dim_placements")} plm
   on e.placement_id = plm.placement_id
--- NOTE: Unsure how to join this - if placement rates change 
--- Currently join on placement date and allow 90 grace period for late events
+-- Placement cost join: a placement can have multiple cost records across different flight periods.
+-- The 90-day grace period on placement_end_date allows late-arriving events to still get a rate,
+-- but it can cause an event to match multiple cost records (e.g. Feb event matches both the
+-- Jan grace window and the Feb actual flight). The QUALIFY at the end deduplicates by preferring:
+--   1. Cost records where the event falls within the actual flight dates (not the grace period)
+--   2. The most recent cost record if the event is in the grace period of multiple flights
 left join ${ref("stg_cm360__dim_placements_cost")} plc
   on e.placement_id = plc.placement_id
-  and e.event_date between plc.placement_start_date 
-    and date_add(plc.placement_end_date, interval 90 day) -- Allow late events
+  and e.event_date between plc.placement_start_date
+    and date_add(plc.placement_end_date, interval 90 day)
 left join ${ref("stg_cm360__dim_landing_pages")} lp
   on e.landing_page_url_id = lp.landing_page_url_id
 left join ${ref("stg_cm360__dim_ads")} ads
@@ -100,5 +112,19 @@ left join ${ref("stg_cm360__dim_creatives")} crv
   on e.rendering_id = crv.rendering_id  
 left join ${ref("stg_cm360__dim_browsers")} brw
   on e.browser_platform_id = brw.browser_platform_id
-where 
+left join ${ref("stg_cm360__dim_channels")} ch
+  on e.placement_id = ch.placement_id
+left join ${ref("stg_cm360__dim_operating_systems")} os
+  on e.operating_system_id = os.operating_system_id
+left join ${ref("stg_cm360__dim_dmas")} dma
+  on e.dma_id = dma.dma_id
+where
   e.event_date >= event_date_checkpoint
+qualify row_number() over (
+  partition by e.impression_id, e.event_time
+  order by
+    -- Prefer cost records where the event falls within the actual flight dates (not the grace period)
+    case when e.event_date <= plc.placement_end_date then 0 else 1 end,
+    -- Then pick the most recent cost record
+    plc.placement_start_date desc
+) = 1

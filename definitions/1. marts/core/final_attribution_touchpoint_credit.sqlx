@@ -63,8 +63,11 @@ select
   , touchpoint_date
   , touchpoint_timestamp
   , touchpoint_channel
+  , touchpoint_campaign_id
   , touchpoint_campaign
+  , touchpoint_site_id
   , touchpoint_site
+  , touchpoint_placement_id
   , touchpoint_placement
   , touchpoint_type
   , touchpoint_cost

@@ -1,14 +1,14 @@
 config {
   type: 'incremental',
   schema: project_config.OUTPUT_DATASET,
-  description: "Daily attributed conversions by floodlight activity, campaign, site, and placement. 90-day attribution window. Use alongside final_daily_media_performance for conversion breakdowns by floodlight.",
+  description: "Daily attributed conversions by floodlight activity, campaign, site, and placement. 90-day attribution window. Use alongside final_cm360__daily_media_performance for conversion breakdowns by floodlight.",
   uniqueKey: ["event_date", "advertiser_id", "campaign_id", "site_id_dcm", "placement_id", "activity_id"],
   bigquery: {
     partitionBy: "event_date",
     clusterBy: ["advertiser_id", "campaign_id", "activity_id"],
     labels: {
       layer: "marts",
-      table_name: "final_daily_conversions",
+      table_name: "final_cm360__daily_conversions",
       project: `cm360_${project_config.CAMPAIGN_MANAGER_ACCOUNT_ID}`
     }
   },
@@ -63,7 +63,7 @@ select
   , sum(u_shaped_credit_weight) as u_shaped_attributed_conversions
   , sum(u_shaped_revenue_credit) as u_shaped_attributed_revenue
 
-from ${ref('final_attribution_touchpoint_credit')}
+from ${ref('final_cm360__attribution_touchpoint_credit')}
 where touchpoint_date >= event_date_checkpoint
   and attribution_window_days = ${project_config.LOOKBACK_DAYS_ATTRIBUTION}
 group by

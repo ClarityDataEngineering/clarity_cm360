@@ -8,7 +8,7 @@ config {
     clusterBy: ["advertiser_id", "campaign_id", "channel"],
     labels: {
       layer: "marts",
-      table_name: "final_daily_campaign_summary",
+      table_name: "final_cm360__daily_campaign_summary",
       project: `cm360_${project_config.CAMPAIGN_MANAGER_ACCOUNT_ID}`
     }
   },
@@ -50,7 +50,7 @@ with delivery as (
     , sum(active_view_measurable_impressions) as active_view_measurable_impressions
     , sum(active_view_viewable_impressions) as active_view_viewable_impressions
 
-  from ${ref('final_daily_performance')}
+  from ${ref('final_cm360__daily_performance')}
   where event_date >= event_date_checkpoint
   group by
     event_date
@@ -88,7 +88,7 @@ attributed as (
     , sum(u_shaped_credit_weight) as u_shaped_attributed_conversions
     , sum(u_shaped_revenue_credit) as u_shaped_attributed_revenue
 
-  from ${ref('final_attribution_touchpoint_credit')}
+  from ${ref('final_cm360__attribution_touchpoint_credit')}
   where touchpoint_date >= event_date_checkpoint
     and attribution_window_days = ${project_config.LOOKBACK_DAYS_ATTRIBUTION}
   group by
